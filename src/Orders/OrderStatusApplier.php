@@ -87,16 +87,7 @@ final class OrderStatusApplier {
       // Payment notifications can repeat. One for an order that was already
       // paid and has since been refunded or cancelled is not a new payment.
       if ($this->wasPaidThenClosed($order)) {
-        $this->addNote(
-          $order,
-          sprintf(
-            'A Blink payment notification arrived (via %s) for an order that was already ' .
-              'paid. The order is %s, so its status was left unchanged.',
-            $context,
-            $order->get_status()
-          ),
-          $dedupeNotes
-        );
+        $this->addNote($order, $this->paidThenClosedNote($order, $context), $dedupeNotes);
 
         return 'PAID';
       }
@@ -140,8 +131,35 @@ final class OrderStatusApplier {
       return false;
     }
 
-    return $order->get_meta(self::PAID_MARKER) !== '' ||
-      $order->get_date_paid('edit') !== null;
+    return $this->hasPaidMarker($order) || $order->get_date_paid('edit') !== null;
+  }
+
+  private function hasPaidMarker(\WC_Order $order): bool {
+    return $order->get_meta(self::PAID_MARKER) !== '';
+  }
+
+  /**
+   * Without the marker the order may have been paid by other means, so this
+   * notification could be a new payment rather than a repeat.
+   */
+  private function paidThenClosedNote(\WC_Order $order, string $context): string {
+    if ($this->hasPaidMarker($order)) {
+      return sprintf(
+        'A Blink payment notification arrived (via %s) for an order that was already ' .
+          'paid. The order is %s, so its status was left unchanged.',
+        $context,
+        $order->get_status()
+      );
+    }
+
+    return sprintf(
+      'A Blink payment notification arrived (via %s) for an order that is marked paid ' .
+        'but has no record of a Blink payment, for example one paid by other means or ' .
+        'before this version. The order is %s, so its status was left unchanged. ' .
+        'Check Blink in case this is a new payment.',
+      $context,
+      $order->get_status()
+    );
   }
 
   /**

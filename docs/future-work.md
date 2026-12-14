@@ -350,6 +350,26 @@ PHP version, PHP and JavaScript coverage remain at 100%, the real browser flow
 passes, and both dependency audits are reviewed. Do not satisfy an upgrade by
 growing the PHPStan baseline, adding lint suppressions, or weakening coverage.
 
+## 17. Stop other repeated statuses from moving a closed order
+
+**Now.** A repeated PAID leaves an order that was paid and has since been
+refunded or cancelled where it is. Two neighbouring cases are not covered:
+
+- A non-custodial invoice that ended in REVIEW is replayed as REVIEW on every
+  later check (`SettlementService::check()` returns the stored terminal
+  status). If the merchant cancels the held order, the next pay-page poll moves
+  it back to on-hold.
+- With "Protect order status" saved as off, a repeated PAID for a completed
+  order moves it back to the mapped paid status and adds another settled note.
+
+**Should become.** The same rule as for PAID: a repeated terminal status does
+not move an order the merchant has closed or completed since; it adds a note.
+
+**Why.** Neither case credits or charges anything twice, but both undo a
+merchant's decision without asking. Protection is on unless the merchant
+turned it off, and REVIEW needs a total change after the invoice was created,
+so both are rare.
+
 ---
 
 ## Deliberately not planned

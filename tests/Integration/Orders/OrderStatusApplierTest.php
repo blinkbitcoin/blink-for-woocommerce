@@ -81,6 +81,10 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
     $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
     $this->assertSame(
       0,
+      $this->countNotesContaining($order, 'no record of a Blink payment')
+    );
+    $this->assertSame(
+      0,
       $this->countNotesContaining($order, 'arrived after the order was cancelled')
     );
   }
@@ -95,9 +99,11 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
 
   /**
    * Orders paid before the plugin recorded its own paid marker still carry
-   * WooCommerce's payment date, which is enough to recognise them.
+   * WooCommerce's payment date, which is enough to recognise them. The same
+   * date is set when another gateway or the merchant marked the order paid, so
+   * the note asks the merchant to check Blink rather than calling it a repeat.
    */
-  public function test_an_order_paid_before_the_marker_existed_is_not_reopened(): void {
+  public function test_an_order_paid_without_the_marker_is_not_reopened(): void {
     $order = $this->makeOrder();
     $order->set_date_paid(self::NOW);
     $order->set_status('refunded');
@@ -106,7 +112,12 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
     $this->applier->apply($order, 'PAID', 'webhook');
 
     $this->assertSame('refunded', $this->reload($order)->get_status());
-    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+    $this->assertSame(
+      1,
+      $this->countNotesContaining($order, 'no record of a Blink payment')
+    );
+    $this->assertSame(1, $this->countNotesContaining($order, 'Check Blink'));
+    $this->assertSame(0, $this->countNotesContaining($order, 'already paid'));
   }
 
   public function test_repeated_polls_of_a_paid_then_closed_order_add_one_note(): void {

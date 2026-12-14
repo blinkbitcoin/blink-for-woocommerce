@@ -175,9 +175,9 @@ final class CustodialCharacterizationTest extends IntegrationTestCase {
   }
 
   /**
-   * The webhook is unauthenticated and can be delivered more than once. A
-   * repeat for an order the merchant refunded after it was paid must not move
-   * it back to processing.
+   * A paid notification can be delivered more than once. A repeat for an
+   * order the merchant refunded after it was paid must not move it back to
+   * processing.
    */
   public function test_a_repeated_paid_webhook_does_not_reopen_a_refunded_order(): void {
     $webhook = $this->webhookCheckReporting('PAID');
