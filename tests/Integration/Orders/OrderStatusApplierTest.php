@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Blink\WC\Tests\Integration\Orders;
 
+use Blink\WC\Admin\GlobalSettings;
 use Blink\WC\Helpers\OrderStates;
 use Blink\WC\Orders\OrderStatusApplier;
 use Blink\WC\Tests\Support\IntegrationTestCase;
@@ -55,6 +56,71 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
       1,
       $this->countNotesContaining($order, 'arrived after the order was cancelled')
     );
+  }
+
+  /**
+   * A paid notification can be delivered more than once. Once the merchant
+   * has refunded or cancelled an order that was already paid, a repeat must
+   * not move it back to the paid status.
+   *
+   * @dataProvider closedStatuses
+   */
+  public function test_a_repeated_paid_does_not_reopen_a_paid_then_closed_order(
+    string $closedStatus
+  ): void {
+    $order = $this->makeOrder();
+    $this->applier->apply($order, 'PAID', 'webhook');
+    $order = $this->reload($order);
+    $order->update_status($closedStatus);
+
+    $result = $this->applier->apply($order, 'PAID', 'webhook');
+
+    $this->assertSame('PAID', $result);
+    $this->assertSame($closedStatus, $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'settled (via webhook)'));
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+    $this->assertSame(
+      0,
+      $this->countNotesContaining($order, 'arrived after the order was cancelled')
+    );
+  }
+
+  /** @return array<string,array{string}> */
+  public static function closedStatuses(): array {
+    return [
+      'refunded' => ['refunded'],
+      'cancelled' => ['cancelled']
+    ];
+  }
+
+  /**
+   * Orders paid before the plugin recorded its own paid marker still carry
+   * WooCommerce's payment date, which is enough to recognise them.
+   */
+  public function test_an_order_paid_before_the_marker_existed_is_not_reopened(): void {
+    $order = $this->makeOrder();
+    $order->set_date_paid(self::NOW);
+    $order->set_status('refunded');
+    $order->save();
+
+    $this->applier->apply($order, 'PAID', 'webhook');
+
+    $this->assertSame('refunded', $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+  }
+
+  public function test_repeated_polls_of_a_paid_then_closed_order_add_one_note(): void {
+    $order = $this->makeOrder();
+    $this->applier->apply($order, 'PAID', 'blink', true);
+    $order = $this->reload($order);
+    $order->update_status('refunded');
+
+    for ($i = 0; $i < 5; $i++) {
+      $this->applier->apply($order, 'PAID', 'blink', true);
+    }
+
+    $this->assertSame('refunded', $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
   }
 
   public function test_paying_a_pending_order_does_not_mention_cancellation(): void {
@@ -129,12 +195,42 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
 
   // ------------------------------------------------------------ protection
 
-  public function test_protection_is_off_by_default(): void {
+  /**
+   * The settings page has always shown this option ticked by default, but the
+   * code read an unsaved option as "no". A shop configured before the option
+   * existed, or that never saved the settings page, was unprotected while the
+   * screen said otherwise.
+   */
+  public function test_protection_is_on_when_the_option_was_never_saved(): void {
+    delete_option('blink_protect_order_status');
+    $order = $this->makeOrder();
+    $order->set_status('processing');
+    $order->save();
+
+    $this->assertTrue($this->applier->isProtected($order));
+  }
+
+  public function test_a_stored_no_still_turns_protection_off(): void {
+    update_option('blink_protect_order_status', 'no');
     $order = $this->makeOrder();
     $order->set_status('processing');
     $order->save();
 
     $this->assertFalse($this->applier->isProtected($order));
+  }
+
+  /** The two used to disagree; this fails if either side drifts again. */
+  public function test_the_settings_page_default_matches_the_applied_default(): void {
+    update_option('blink_account_type', 'custodial');
+    delete_option('blink_api_key');
+    delete_option('blink_protect_order_status');
+    $field = (new GlobalSettings())->getGlobalSettings()['protect_orders'];
+    $order = $this->makeOrder();
+    $order->set_status('processing');
+    $order->save();
+
+    $this->assertSame('blink_protect_order_status', $field['id']);
+    $this->assertSame($field['default'] === 'yes', $this->applier->isProtected($order));
   }
 
   public function test_a_protected_order_in_progress_is_not_touched(): void {
@@ -309,6 +405,70 @@ final class OrderStatusApplierTest extends IntegrationTestCase {
 
     $this->assertSame('on-hold', $this->reload($order)->get_status());
     $this->assertSame([[$order->get_id(), 'txn-123']], $fired);
+  }
+
+  /**
+   * The non-custodial counterpart of a late payment: the invoice was never
+   * paid, the order was cancelled, and then the payment really arrived.
+   */
+  public function test_payment_complete_credits_an_unpaid_cancelled_order(): void {
+    $order = $this->makeOrder();
+    $order->update_status('cancelled');
+
+    $this->applier->completePayment($order, 'txn-123', null, 'blink', true);
+
+    $reloaded = $this->reload($order);
+    $this->assertSame('processing', $reloaded->get_status());
+    $this->assertSame('txn-123', $reloaded->get_transaction_id());
+    $this->assertNotNull($reloaded->get_date_paid());
+    $this->assertSame(
+      1,
+      $this->countNotesContaining($order, 'arrived after the order was cancelled')
+    );
+    $this->assertSame(0, $this->countNotesContaining($order, 'already paid'));
+  }
+
+  /**
+   * @dataProvider closedStatuses
+   */
+  public function test_payment_complete_does_not_reopen_a_paid_then_closed_order(
+    string $closedStatus
+  ): void {
+    $order = $this->makeOrder();
+    $this->applier->completePayment($order, 'txn-123', null, 'blink', true);
+    $order = $this->reload($order);
+    $order->update_status($closedStatus);
+    $fired = 0;
+    add_action('woocommerce_payment_complete', function () use (&$fired): void {
+      $fired++;
+    });
+
+    $this->applier->completePayment($order, 'txn-123', null, 'blink', true);
+
+    $this->assertSame($closedStatus, $this->reload($order)->get_status());
+    $this->assertSame(0, $fired);
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+  }
+
+  /**
+   * With the paid state unmapped, WooCommerce's own payment_complete() would
+   * accept a cancelled order and move it to processing.
+   */
+  public function test_unmapped_payment_complete_does_not_reopen_a_paid_then_cancelled_order(): void {
+    update_option('blink_order_states', [
+      OrderStates::PAID => OrderStates::IGNORE,
+      OrderStates::EXPIRED => OrderStates::IGNORE
+    ]);
+    $order = $this->makeOrder();
+    $this->applier->completePayment($order, 'txn-123', null, 'blink', true);
+    $order = $this->reload($order);
+    $this->assertNotNull($order->get_date_paid());
+    $order->update_status('cancelled');
+
+    $this->applier->completePayment($order, 'txn-123', null, 'blink', true);
+
+    $this->assertSame('cancelled', $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
   }
 
   public function test_payment_complete_declines_a_protected_order(): void {

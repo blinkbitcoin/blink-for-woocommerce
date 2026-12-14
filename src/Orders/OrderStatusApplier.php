@@ -19,6 +19,20 @@ use Blink\WC\Helpers\OrderStates;
  * WooCommerce and this be tested without an LNURL server.
  */
 final class OrderStatusApplier {
+  /** The "Protect order status" setting; GlobalSettings declares the same default. */
+  public const PROTECT_ORDER_STATUS_OPTION = 'blink_protect_order_status';
+  public const PROTECT_ORDER_STATUS_DEFAULT = 'yes';
+
+  /**
+   * Set when Blink applies the paid transition. WooCommerce's date_paid is not
+   * enough on its own: it is not recorded when an order that needs no
+   * processing (virtual items only) moves to processing.
+   */
+  private const PAID_MARKER = '_blink_paid';
+
+  /** Statuses a merchant closes a paid order with. */
+  private const CLOSED_STATUSES = ['cancelled', 'refunded'];
+
   /**
    * @param 'PAID'|'EXPIRED'|'PENDING'|'REVIEW' $status
    * @param string $context Free text used in the order note, e.g. 'webhook'.
@@ -70,29 +84,24 @@ final class OrderStatusApplier {
     }
 
     if ($status === 'PAID') {
-      // Read before the status is written, so it describes what the order was
-      // when the payment arrived.
-      $wasCancelled = $order->has_status('cancelled');
-
-      $this->updateStatus($order, $states[OrderStates::PAID]);
-      $this->addNote(
-        $order,
-        sprintf('Invoice payment settled (via %s).', $context),
-        $dedupeNotes
-      );
-
-      // A Lightning payment cannot be reversed automatically, so crediting the
-      // order is right even here -- but the stock reservation was released when
-      // it was cancelled, and those units may have been sold since. That is a
-      // merchant's call, not something to silently paper over.
-      if ($wasCancelled) {
+      // Payment notifications can repeat. One for an order that was already
+      // paid and has since been refunded or cancelled is not a new payment.
+      if ($this->wasPaidThenClosed($order)) {
         $this->addNote(
           $order,
-          'This payment arrived after the order was cancelled. Stock was released at ' .
-            'cancellation, so check availability before fulfilling.',
+          sprintf(
+            'A Blink payment notification arrived (via %s) for an order that was already ' .
+              'paid. The order is %s, so its status was left unchanged.',
+            $context,
+            $order->get_status()
+          ),
           $dedupeNotes
         );
+
+        return 'PAID';
       }
+
+      $this->markPaid($order, $states[OrderStates::PAID], $context, $dedupeNotes);
 
       return 'PAID';
     }
@@ -116,8 +125,60 @@ final class OrderStatusApplier {
   }
 
   public function isProtected(\WC_Order $order): bool {
-    return get_option('blink_protect_order_status', 'no') === 'yes' &&
-      $order->has_status(['processing', 'completed']);
+    return get_option(
+      self::PROTECT_ORDER_STATUS_OPTION,
+      self::PROTECT_ORDER_STATUS_DEFAULT
+    ) === 'yes' && $order->has_status(['processing', 'completed']);
+  }
+
+  /**
+   * Whether the order was paid before and has since been closed by the
+   * merchant. date_paid also covers orders paid before PAID_MARKER existed.
+   */
+  private function wasPaidThenClosed(\WC_Order $order): bool {
+    if (!$order->has_status(self::CLOSED_STATUSES)) {
+      return false;
+    }
+
+    return $order->get_meta(self::PAID_MARKER) !== '' ||
+      $order->get_date_paid('edit') !== null;
+  }
+
+  /**
+   * The PAID transition itself: the merchant's paid status and its notes.
+   */
+  private function markPaid(
+    \WC_Order $order,
+    string $paidStatus,
+    string $context,
+    bool $dedupeNotes
+  ): void {
+    // Read before the status is written, so it describes what the order was
+    // when the payment arrived.
+    $wasCancelled = $order->has_status('cancelled');
+
+    $order->update_meta_data(self::PAID_MARKER, 'yes');
+    $order->save();
+
+    $this->updateStatus($order, $paidStatus);
+    $this->addNote(
+      $order,
+      sprintf('Invoice payment settled (via %s).', $context),
+      $dedupeNotes
+    );
+
+    // A Lightning payment cannot be reversed automatically, so crediting the
+    // order is right even here -- but the stock reservation was released when
+    // it was cancelled, and those units may have been sold since. That is a
+    // merchant's call, not something to silently paper over.
+    if ($wasCancelled) {
+      $this->addNote(
+        $order,
+        'This payment arrived after the order was cancelled. Stock was released at ' .
+          'cancellation, so check availability before fulfilling.',
+        $dedupeNotes
+      );
+    }
   }
 
   /**
@@ -154,8 +215,13 @@ final class OrderStatusApplier {
     // Another gateway already carried this order; do not stamp our payment
     // over it. Settlement callers pass the state captured before this method
     // applies Blink's own paid-state mapping. Other callers retain the
-    // existing current-state check.
-    if ($wasProtected ?? $this->isProtected($order)) {
+    // existing current-state check. An order that was already paid and has
+    // since been refunded or cancelled is likewise left alone; it is checked
+    // here, before the bookkeeping below records a payment date.
+    if (
+      ($wasProtected ?? $this->isProtected($order)) ||
+      $this->wasPaidThenClosed($order)
+    ) {
       $this->apply($order, 'PAID', $context, $dedupeNotes);
 
       return;
@@ -183,7 +249,9 @@ final class OrderStatusApplier {
     // Status hooks must be able to reload the payment fields that were just
     // persisted. The completion hook, in turn, should observe the final
     // merchant-mapped status just as it does on WooCommerce's native path.
-    $this->apply($order, 'PAID', $context, $dedupeNotes);
+    // markPaid() rather than apply(): the payment date written above would
+    // otherwise make a late payment for a cancelled order look like a repeat.
+    $this->markPaid($order, $states[OrderStates::PAID], $context, $dedupeNotes);
 
     if (!$wasCompleted) {
       // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own hook, fired here because payment_complete() declines to.

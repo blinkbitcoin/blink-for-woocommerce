@@ -120,6 +120,32 @@ final class WcSettlementOutcomeApplierTest extends IntegrationTestCase {
   }
 
   /**
+   * Settlement is observed again whenever the pay page is reopened, and a
+   * terminal Paid outcome is replayed each time. That must not move an order
+   * the merchant has since refunded back to processing.
+   */
+  public function test_a_replayed_paid_outcome_does_not_reopen_a_refunded_order(): void {
+    $order = $this->makeOrder();
+    $this->storeInvoice($order);
+    $this->outcomeApplier->applyOutcome(
+      $this->record($order),
+      $this->outcome(SettlementStatus::Paid)
+    );
+    $order = $this->reload($order);
+    $order->update_status('refunded');
+
+    for ($i = 0; $i < 3; $i++) {
+      $this->outcomeApplier->applyOutcome(
+        $this->record($this->reload($order)),
+        $this->outcome(SettlementStatus::Paid)
+      );
+    }
+
+    $this->assertSame('refunded', $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+  }
+
+  /**
    * @dataProvider mappedPaidStatuses
    */
   public function test_paid_hooks_observe_complete_payment_data_and_final_status(
