@@ -4,7 +4,7 @@ Tags: Bitcoin, Lightning Network, WooCommerce, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.3.2
+Stable tag: 0.3.3
 License: MIT
 License URI: https://github.com/blinkbitcoin/blink-for-woocommerce/blob/main/license.txt
 
@@ -78,6 +78,12 @@ Yes, visit the [Blink website](https://www.blink.sv/) for support and troublesho
 2. Payment Checkout Page - Customers can choose to pay with Bitcoin via the Lightning Network during checkout.
 
 == Changelog ==
+
+= 0.3.3 :: 2026-12-15 =
+* Fixed: "Protect order status" is now on for shops that never saved the settings page, as the settings page already showed. Repeated Blink status updates for processing or completed orders add a note instead of changing the status.
+* Fixed: a repeated Blink payment notification no longer moves an order that was paid and then refunded or cancelled back to the paid status; it adds an order note instead.
+* Changed: tested up to WordPress 7.2.
+* Changed: updated the bundled Guzzle HTTP client to 7.18.0 and PSR-7 to 2.13.7.
 
 = 0.3.2 :: 2026-08-20 =
 * Fixed: non-custodial checkout accepts Blink/Galoy invoices with their real 30-day expiry. Instead of rejecting an invoice whose lifetime exceeds the tracking window, the plugin accepts it and tracks it for the window, so checkout no longer fails with "Can't create the Lightning invoice".
