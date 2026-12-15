@@ -115,7 +115,10 @@ jobs:
           # plugin header claims 6.5 for the same reason.
           - { php: '8.1', wp: '6.5', wc: '9.3.2', hpos: 'no' }
           - { php: '8.1', wp: '6.6', wc: '9.3.2', hpos: 'yes' }
-          - { php: '8.2', wp: '6.6', wc: 'latest', hpos: 'no' }
+          # The newest WooCommerce that still runs on WordPress 6.6: 9.9.0 raised
+          # its floor to 6.7 and 11.x requires 7.0, so "latest" on 6.6 dies in
+          # bootstrap on a WordPress function 6.6 doesn't have.
+          - { php: '8.2', wp: '6.6', wc: '9.8.8', hpos: 'no' }
           - { php: '8.3', wp: 'latest', wc: 'latest', hpos: 'yes' }
           - { php: '8.4', wp: 'latest', wc: 'latest', hpos: 'yes' }
           # Advisory: catches core changes before they ship.
