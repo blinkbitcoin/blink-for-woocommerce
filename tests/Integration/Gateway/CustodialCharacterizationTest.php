@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Blink\WC\Tests\Integration\Gateway;
 
 use Blink\WC\Gateway\BlinkLnGateway;
+use Blink\WC\Helpers\BlinkApiHelper;
 use Blink\WC\NonCustodial\InvoiceRepository;
 use Blink\WC\Tests\Support\IntegrationTestCase;
 
@@ -135,6 +136,88 @@ final class CustodialCharacterizationTest extends IntegrationTestCase {
       $this->repository()->isNonCustodial($this->record($reloaded)),
       'a legacy order must not be mistaken for a non-custodial one'
     );
+  }
+
+  /**
+   * A webhook check that answers with the given Blink invoice status, without
+   * a network call. processOrderStatus() is what processWebhook() runs once it
+   * has found the order.
+   */
+  private function webhookCheckReporting(string $invoiceStatus): object {
+    $helper = new class ($invoiceStatus) extends BlinkApiHelper {
+      public function __construct(private string $invoiceStatus) {
+        parent::__construct();
+      }
+
+      public function getInvoiceCustodial(string $paymentHash): ?array {
+        return ['status' => $this->invoiceStatus];
+      }
+    };
+    $gateway = new class extends BlinkLnGateway {
+      public function check(\WC_Order $order): string {
+        return $this->processOrderStatus($order);
+      }
+    };
+    (new \ReflectionProperty(BlinkLnGateway::class, 'apiHelper'))->setValue(
+      $gateway,
+      $helper
+    );
+
+    return $gateway;
+  }
+
+  private function custodialOrder(): \WC_Order {
+    $order = $this->makeOrder();
+    $order->update_meta_data('blink_id', 'hash-1');
+    $order->save();
+
+    return $order;
+  }
+
+  /**
+   * A paid notification can be delivered more than once. A repeat for an
+   * order the merchant refunded after it was paid must not move it back to
+   * processing.
+   */
+  public function test_a_repeated_paid_webhook_does_not_reopen_a_refunded_order(): void {
+    $webhook = $this->webhookCheckReporting('PAID');
+    $order = $this->custodialOrder();
+    $webhook->check($order);
+    $order = $this->reload($order);
+    $this->assertSame('processing', $order->get_status());
+    $order->update_status('refunded');
+
+    $webhook->check($this->reload($order));
+
+    $this->assertSame('refunded', $this->reload($order)->get_status());
+    $this->assertSame(1, $this->countNotesContaining($order, 'already paid'));
+  }
+
+  /** An invoice that expired unpaid and was then really paid is still credited. */
+  public function test_a_paid_webhook_still_credits_an_unpaid_cancelled_order(): void {
+    $webhook = $this->webhookCheckReporting('PAID');
+    $order = $this->custodialOrder();
+    $order->update_status('cancelled');
+
+    $webhook->check($this->reload($order));
+
+    $this->assertSame('processing', $this->reload($order)->get_status());
+    $this->assertSame(
+      1,
+      $this->countNotesContaining($order, 'arrived after the order was cancelled')
+    );
+  }
+
+  /** A shop that never saved the settings page gets the protection it shows. */
+  public function test_the_webhook_protects_a_processing_order_by_default(): void {
+    delete_option('blink_protect_order_status');
+    $webhook = $this->webhookCheckReporting('EXPIRED');
+    $order = $this->custodialOrder();
+    $order->update_status('processing');
+
+    $webhook->check($this->reload($order));
+
+    $this->assertSame('processing', $this->reload($order)->get_status());
   }
 
   public function test_the_poll_endpoint_refuses_a_custodial_order(): void {

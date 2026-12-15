@@ -8,6 +8,7 @@ use Blink\WC\Helpers\Logger;
 use Blink\WC\Helpers\OrderStates;
 use Blink\WC\Helpers\BlinkApiHelper;
 use Blink\WC\NonCustodial\SettlementScheduler;
+use Blink\WC\Orders\OrderStatusApplier;
 use Blink\WC\Services;
 
 class GlobalSettings extends \WC_Settings_Page {
@@ -245,10 +246,10 @@ class GlobalSettings extends \WC_Settings_Page {
       'protect_orders' => [
         'title' => 'Protect order status',
         'type' => 'checkbox',
-        'default' => 'yes',
+        'default' => OrderStatusApplier::PROTECT_ORDER_STATUS_DEFAULT,
         'desc' =>
           'Protects order status from changing if it is already "processing" or "completed". This will protect against orders getting cancelled via webhook if they were paid in the meantime with another payment gateway. Default is ON.',
-        'id' => 'blink_protect_order_status'
+        'id' => OrderStatusApplier::PROTECT_ORDER_STATUS_OPTION
       ],
       'debug' => [
         'title' => 'Debug Log',

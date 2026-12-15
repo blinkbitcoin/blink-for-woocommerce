@@ -115,7 +115,10 @@ jobs:
           # plugin header claims 6.5 for the same reason.
           - { php: '8.1', wp: '6.5', wc: '9.3.2', hpos: 'no' }
           - { php: '8.1', wp: '6.6', wc: '9.3.2', hpos: 'yes' }
-          - { php: '8.2', wp: '6.6', wc: 'latest', hpos: 'no' }
+          # The newest WooCommerce that still runs on WordPress 6.6: 9.9.0 raised
+          # its floor to 6.7 and 11.x requires 7.0, so "latest" on 6.6 dies in
+          # bootstrap on a WordPress function 6.6 doesn't have.
+          - { php: '8.2', wp: '6.6', wc: '9.8.8', hpos: 'no' }
           - { php: '8.3', wp: 'latest', wc: 'latest', hpos: 'yes' }
           - { php: '8.4', wp: 'latest', wc: 'latest', hpos: 'yes' }
           # Advisory: catches core changes before they ship.
@@ -412,7 +415,9 @@ jobs:
           php-version: '8.3'
           coverage: none
           extensions: mysqli
-          tools: composer:v2, wp-cli
+          # Pinned: under WP-CLI 3.0 'wp plugin activate blink-for-woocommerce'
+          # printed nothing, exited 0 and left the plugin inactive on this site.
+          tools: composer:v2, wp-cli:2.12.0
       - uses: ramsey/composer-install@v4
       - uses: actions/setup-node@v7
         with:
@@ -468,9 +473,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: playwright-artifacts
+          # debug.log holds the PHP fatal behind a 500 from the test site,
+          # which the browser only sees as WordPress's generic error page.
           path: |
             build/playwright-report
             build/test-results
+            /tmp/wordpress/wp-content/debug.log
           retention-days: 7
 
   # The single required check. Marking each matrix leg required would mean
