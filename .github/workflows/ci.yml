@@ -471,9 +471,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: playwright-artifacts
+          # debug.log holds the PHP fatal behind a 500 from the test site,
+          # which the browser only sees as WordPress's generic error page.
           path: |
             build/playwright-report
             build/test-results
+            /tmp/wordpress/wp-content/debug.log
           retention-days: 7
 
   # The single required check. Marking each matrix leg required would mean
