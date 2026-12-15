@@ -415,7 +415,9 @@ jobs:
           php-version: '8.3'
           coverage: none
           extensions: mysqli
-          tools: composer:v2, wp-cli
+          # Pinned: under WP-CLI 3.0 'wp plugin activate blink-for-woocommerce'
+          # printed nothing, exited 0 and left the plugin inactive on this site.
+          tools: composer:v2, wp-cli:2.12.0
       - uses: ramsey/composer-install@v4
       - uses: actions/setup-node@v7
         with:

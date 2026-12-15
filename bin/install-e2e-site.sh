@@ -75,6 +75,10 @@ ln -s "$(cd "$(dirname "$0")/.." && pwd)" "$PLUGIN_DIR"
 
 "$WP_CLI_BIN" plugin activate woocommerce --path="$WP_CORE_DIR"
 "$WP_CLI_BIN" plugin activate blink-for-woocommerce --path="$WP_CORE_DIR"
+"$WP_CLI_BIN" plugin is-active blink-for-woocommerce --path="$WP_CORE_DIR" || {
+  echo "blink-for-woocommerce did not activate." >&2
+  exit 1
+}
 
 # The fake LNURL server, and the encoder it requires. Both must be present:
 # the previous harness mapped only the first and the mu-plugin fatalled.
